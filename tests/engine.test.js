@@ -11,6 +11,9 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= (tol == null ? 1 :
 // A minimal plan: one cash account, no salary, no spending, no grants, no RE.
 function bareState(mutate) {
   const st = stateFrom(FIRE);
+  // Pin the as-of date to the 1st so tests don't depend on the day they run
+  // (past the 10th the first month is settled and projects no flows).
+  st.profile.dateOverride = "2026-01-01";
   st.accounts = [];
   st.income.grants = [];
   st.income.extra = [];
@@ -319,4 +322,94 @@ test("capital gains: shekel assets are taxed on the real gain, USD on the nomina
   const bal = r.perAccount[st.accounts[0].id];
   const indexedBasis = 100000 * Math.pow(1.03, months / 12);
   near(r.liquidTax, (bal - indexedBasis) * 0.25, 1);
+});
+
+/* ---- Settled first month ----------------------------------------------- */
+
+// Salary + benefit + pension/study deposits + spending, as of a given date.
+function settledState(dateOverride, mutate) {
+  return bareState((s) => {
+    s.profile.dateOverride = dateOverride;
+    s.accounts = [
+      acct("cash", 50000),
+      acct("pension", 200000, { monthlyContribution: 5000 }),
+      acct("study_fund", 40000, { monthlyContribution: 2000 }),
+      acct("taxable", 100000, { expectedReturn: 12 }),
+    ];
+    s.income.defaultAccountId = s.accounts[0].id;
+    s.income.monthlyNetSalary = 20000;
+    s.income.salaryGrowthPct = 0;
+    s.income.extra = [{ id: "benefit", name: "Benefit", monthlyAmount: 1000, startAge: 0, endAge: 99, growthPct: 0 }];
+    s.spending.growthPct = 0;
+    s.spending.steps = [{ id: "sp", fromAge: 0, mode: "amount", monthly: 6000 }];
+    if (mutate) mutate(s);
+  });
+}
+
+test("settled first month: past the 10th, this month's paycheck is not expected again", () => {
+  const st = settledState("2026-12-23");
+  const p = E.project(st);
+  assert.equal(p.firstMonthSettled, true);
+  const dec = p.monthly[0], jan = p.monthly[1];
+  assert.equal(dec.settled, true);
+  assert.equal(dec.year, 2026); assert.equal(dec.month, 11);
+  // No second salary, benefit, spending or growth in December…
+  near(dec.salary, 0, 1e-9); near(dec.extra, 0, 1e-9);
+  near(dec.spend, 0, 1e-9); near(dec.net, 0, 1e-9);
+  // …so the 2026 row is exactly today's balances (no pension/study deposit,
+  // no market growth replayed).
+  const r0 = p.rows[0];
+  assert.equal(r0.year, 2026);
+  near(r0.salary, 0, 1e-9); near(r0.spend, 0, 1e-9);
+  near(r0.total, 50000 + 200000 + 40000 + 100000, 1e-6);
+  // January is a normal month again.
+  assert.equal(jan.settled, false);
+  assert.equal(jan.year, 2027); assert.equal(jan.month, 0);
+  near(jan.salary, 20000, 1e-9); near(jan.extra, 1000, 1e-9); near(jan.spend, 6000, 1e-9);
+  const janRow = p.rows[1];
+  assert.ok(janRow.perAccount[st.accounts[1].id] > 200000 + 12 * 5000 - 1, "pension deposits resume in January");
+});
+
+test("settled first month: on/before the configured day the paycheck is still expected", () => {
+  // Default day is 10.
+  for (const [date, settled] of [["2026-12-01", false], ["2026-12-10", false], ["2026-12-11", true]]) {
+    const p = E.project(settledState(date));
+    assert.equal(p.settledAfterDay, 10, date);
+    assert.equal(p.firstMonthSettled, settled, date);
+    near(p.monthly[0].salary, settled ? 0 : 20000, 1e-9, date);
+  }
+});
+
+test("settled first month: the day is configurable on the Income page", () => {
+  const on = (date, day) => E.project(settledState(date, (s) => { s.income.settledAfterDay = day; }));
+  // Paycheck lands by the 1st → settled from the 2nd.
+  assert.equal(on("2026-12-01", 1).firstMonthSettled, false);
+  assert.equal(on("2026-12-02", 1).firstMonthSettled, true);
+  near(on("2026-12-02", 1).monthly[0].salary, 0, 1e-9);
+  // 31 disables the rule; 0 settles immediately.
+  assert.equal(on("2026-12-23", 31).firstMonthSettled, false);
+  near(on("2026-12-23", 31).monthly[0].salary, 20000, 1e-9);
+  assert.equal(on("2026-12-01", 0).firstMonthSettled, true);
+  // A plan saved before the field existed gets the default, out-of-range
+  // values are clamped.
+  const missing = settledState("2026-12-23", (s) => { delete s.income.settledAfterDay; });
+  assert.equal(missing.income.settledAfterDay, 10);
+  assert.equal(E.project(missing).firstMonthSettled, true);
+  assert.equal(on("2026-12-23", 99).settledAfterDay, 31);
+});
+
+test("settled first month: a dated RSU vest still ahead this month still vests", () => {
+  const st = settledState("2026-12-23", (s) => {
+    s.market.usdIls = 1;
+    s.income.grants = [{
+      id: "g1", name: "RSU", currency: "USD", sharePrice: 100, expectedGrowthPct: 0,
+      vestedShares: 0, sharesPerYear: 0, grantBasisUsd: 50, ordinaryTaxRate: 47,
+      capGainsRate: 25, startAge: 0, stopAge: 99, vestUntilRetire: false,
+      vests: [{ date: "2026-12-28", shares: 10 }],
+    }];
+  });
+  const p = E.project(st);
+  // 10 shares × $100 vest in the settled month; nothing else moves.
+  near(p.rows[0].perAccount["grant-g1"], 1000, 1e-6);
+  near(p.rows[0].salary, 0, 1e-9);
 });

@@ -18,6 +18,18 @@ CSV uses) and `monthly` (one per month, the raw series behind them).
 - The month loop runs from the **as-of month** through December of the final year, so the first
   calendar year is naturally partial (start in September → a 4-month first row). There is no
   year-fraction fudge factor.
+- **A settled first month is not replayed.** Balances are entered as of today, so past the
+  **settled-after day** (`income.settledAfterDay`, set on the Income page; default **10**, since
+  Israeli salary is due by the 9th) this month's paycheck — net salary to the bank, the
+  pension/study-fund deposits, benefits/extra income — has normally already landed in them. The
+  as-of month then projects **no flows and no growth** (no salary, contributions, extra income,
+  rent, mortgage, spending, pension annuity or market move), and the first projected flows are next
+  month's. The one exception is a **dated RSU vest still in the future** that month, which has not
+  landed yet and still vests. On or before the settled-after day the paycheck is still expected, so
+  the month is projected in full. Set the day to **31** to always expect this month's paycheck, or
+  **0** to never expect it. Either way the first annual row is the current calendar year — late in
+  December it is simply today's balances, with zero flows. The monthly series marks the month
+  `settled`, and the projection reports `firstMonthSettled` and `settledAfterDay`.
 - Every **rate** is converted to its monthly equivalent `(1+r)^(1/12) − 1`, so twelve months compound
   to exactly the stated annual rate. Annual balance fees are likewise taken as `(1−fee)^(1/12)` a month.
 - Every **boundary** is tested against your **exact fractional age** each month, so it lands on your

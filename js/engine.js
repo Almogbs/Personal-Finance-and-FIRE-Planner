@@ -12,6 +12,9 @@
  *    value; future vests are added while working and below vestUntilAge.
  *    Section-102 tax is paid on sale.
  *  - Cash flows happen at the start of each month, then the month's growth.
+ *  - Past the configured settled-after day (Income page, default 10th), the
+ *    as-of month is already settled (its paycheck and deposits are in the
+ *    entered balances), so it is not replayed.
  *  - Balances are reported before tax (`total`); `liquid` is the after-tax
  *    value of selling every non-pension account at that point.
  *  - Spending: sum of active categories (each with own growth/age window),
@@ -24,6 +27,23 @@
   const FIRE = (window.FIRE = window.FIRE || {});
 
   const WITHDRAW_PRIORITY = ["cash", "money_market", "taxable", "rsu", "study_fund", "custom", "pension"];
+
+  // Balances are entered as of today. Early in a month that month's paycheck
+  // (net salary to the bank, pension/study-fund deposits, benefits) is still
+  // to come, so the projection expects it. Past the configured day
+  // (income.settledAfterDay, set on the Income page) it has normally already
+  // landed, and replaying the month would invent a second paycheck. The
+  // as-of month is then treated as already settled: no flows and no growth
+  // are projected for it, and the first projected flows are next month's.
+  // (A dated RSU vest still in the future that month is the one exception:
+  // it has not landed yet.) The default, 10, suits Israeli salary being due
+  // by the 9th; 31 disables the rule (always expect the paycheck) and 0
+  // settles every month immediately.
+  const DEFAULT_SETTLED_AFTER_DAY = 10;
+  function settledAfterDayOf(state) {
+    const v = state && state.income ? state.income.settledAfterDay : null;
+    return isFinite(v) ? Math.max(0, Math.min(31, Math.round(v))) : DEFAULT_SETTLED_AFTER_DAY;
+  }
 
   // Israeli individual income-tax brackets (annual, nominal ₪, 2026 — the
   // 2026 budget widened the 20% and 31% brackets retroactively to 1 January).
@@ -636,6 +656,13 @@
     const asOf = FIRE.state.refDate(state);
     const startYear = asOf.getFullYear();
     const startMonth = asOf.getMonth();                  // 0 = January
+    // Past the configured settled-after day, the current month's
+    // paycheck/deposits are already in the entered balances — see
+    // settledAfterDayOf. The loop still visits the month (so the first
+    // annual row is the current year, at today's balances), but projects
+    // no flows or growth for it.
+    const settledAfterDay = settledAfterDayOf(state);
+    const firstMonthSettled = asOf.getDate() > settledAfterDay;
     const nYears = Math.max(1, Math.round(endAge - A0) + 1);
     const totalMonths = nYears * 12 - startMonth;
     const inflM = Math.pow(1 + infl, 1 / 12) - 1;
@@ -770,6 +797,7 @@
 
       const working = exAge < fireAge;
       const coasting = coastFrom != null && working && exAge >= coastFrom;
+      const settled = mi === 0 && firstMonthSettled;
       if (working) Y.workingMonths++;
 
       // Every cash flow of the month (contributions, vests, income, spending,
@@ -778,8 +806,9 @@
       // this month's return and money withdrawn does not.
 
       // 2) Auto/employer contributions — one month's worth, deposited monthly
-      //    so they start compounding in the month they are made.
-      if (working && !coasting) {
+      //    so they start compounding in the month they are made. Skipped in a
+      //    settled first month: that deposit is already in the balance.
+      if (working && !coasting && !settled) {
         accs.forEach((a) => {
           if (a.payrollDeposit) deposit(a, payrollAt(k)[a.payrollDeposit]);
           else if (a.contrib > 0) deposit(a, a.contrib * Math.pow(1 + a.contribGrowth / 100, k));
@@ -804,7 +833,10 @@
               const r = FIRE.state.grantNet(grant, usdIls, v.shares, price);
               depositGrant(acc, r.gross, r.ordinary);
             });
-          } else {
+          } else if (!settled) {
+            // A flat sharesPerYear grant vests a twelfth a month; a settled
+            // first month gets no twelfth. Dated events above are exempt —
+            // one dated after the as-of date has not vested yet.
             const start = grant.startAge != null ? grant.startAge : A0;
             const stop = grant.vestUntilRetire ? fireAge : (grant.stopAge != null ? grant.stopAge : fireAge);
             if (exAge >= start && exAge < stop) {
@@ -815,20 +847,22 @@
         });
       }
 
-      // 4) One month of take-home pay. `netMonthly` is already a monthly figure.
-      const salaryM = (state.income.stopSalaryAtFire && !working)
+      // 4) One month of take-home pay. `netMonthly` is already a monthly
+      //    figure. A settled first month pays nothing more — this month's
+      //    paycheck is already in the bank balance.
+      const salaryM = (settled || (state.income.stopSalaryAtFire && !working))
         ? 0
         : (payroll ? payrollAt(k).net : netMonthly * Math.pow(salaryG, k));
       // The month's ordinary taxable salary, for Section-102 stacking. Gross
       // mode knows the real taxable base; net mode only has take-home.
-      const salaryTaxableM = working
+      const salaryTaxableM = working && !settled
         ? (payroll ? payrollAt(k).taxableBase : netMonthly * Math.pow(salaryG, k)) : 0;
 
       // 4a) Extra income streams inside their own age window. `endAge` keeps its
       //     inclusive-year meaning (< endAge+1) so stream durations are unchanged
       //     — only the month they start and stop moves onto the birthday.
       let extraM = 0;
-      (state.income.extra || []).forEach((s) => {
+      if (!settled) (state.income.extra || []).forEach((s) => {
         if (exAge >= s.startAge && exAge < (s.endAge || 0) + 1) {
           extraM += s.monthlyAmount * Math.pow(1 + (s.growthPct || 0) / 100, Math.max(0, exAge - s.startAge));
         }
@@ -837,19 +871,23 @@
       // 4b) Real estate: one month of appreciation, rent, and amortization.
       //     stepLoan is already a monthly engine, so it advances exactly one month.
       let rentM = 0, mortgageM = 0;
-      props.forEach((p) => {
-        p.val *= 1 + monthlyRate(p.growth);
-        rentM += p.rent * Math.pow(1 + p.rentGrowth / 100, k);
-      });
-      loans.forEach((L) => { mortgageM += stepLoan(L, 1, inflM); });
+      if (!settled) {
+        props.forEach((p) => {
+          p.val *= 1 + monthlyRate(p.growth);
+          rentM += p.rent * Math.pow(1 + p.rentGrowth / 100, k);
+        });
+        loans.forEach((L) => { mortgageM += stepLoan(L, 1, inflM); });
+      }
 
       // 4c) Bituach Leumi old-age pension (today's ₪, CPI-grown, untaxed).
       const oa = state.assumptions.oldAge || {};
-      const oldAgeM = oa.enabled && exAge >= (oa.fromAge || 70)
+      const oldAgeM = !settled && oa.enabled && exAge >= (oa.fromAge || 70)
         ? (oa.monthly || 0) * Math.pow(1 + infl, k) : 0;
 
-      // 5) One month of spending, resolved at the exact age.
-      const spendM = monthlySpend(state, exAge);
+      // 5) One month of spending, resolved at the exact age. A settled first
+      //    month spends nothing more in the projection — most of it has
+      //    already left the entered balances.
+      const spendM = settled ? 0 : monthlySpend(state, exAge);
 
       // 5b) Pension. The annuity conversion and the lump-sum היוון are one-off
       //     events that now fire in the month the access age is actually
@@ -858,6 +896,7 @@
       //     exemption exact even when the annuity starts mid-year.
       let pensionGrossM = 0, pensionLumpGrossM = 0, pensionLumpTaxM = 0, pensionLumpNetM = 0;
       accs.forEach((a) => {
+        if (settled) return; // annuity/lump conversion waits for next month
         if (a.kind !== "pension") return;
         const access = a.accessAge || state.profile.pensionAccessAge;
         if (exAge < access) return;
@@ -957,8 +996,10 @@
       }
 
       // 7) Growth for the month, plus a twelfth of the annual balance fee —
-      //    applied after the month's flows (start-of-month timing).
-      accs.forEach((a) => {
+      //    applied after the month's flows (start-of-month timing). Skipped
+      //    in a settled first month: the entered balances already carry most
+      //    of that month's market move.
+      if (!settled) accs.forEach((a) => {
         const ret = opts && opts.returnOverride ? Math.max(-95, opts.returnOverride(a, k)) : a.ret;
         a.bal *= 1 + monthlyRate(ret);
         if (a.indexBasis) a.basis *= 1 + inflM;       // CPI-indexed cost basis
@@ -976,7 +1017,7 @@
 
       if (collectMonthly) {
         monthly.push({
-          mi, k, year, month, age, exactAge: exAge, working, coasting,
+          mi, k, year, month, age, exactAge: exAge, working, coasting, settled,
           salary: salaryM, extra: extraM, spend: spendM,
           incomeTotal: incomeM, net: netM,
           pensionGross: pensionGrossM, pensionTax: pensionTaxM, pensionNet: pensionNetM,
@@ -1152,7 +1193,7 @@
     accs.forEach((a) => (groupOf[a.id] = a.group || a.name));
 
     return {
-      A0, endAge, fireAge,
+      A0, endAge, fireAge, firstMonthSettled, settledAfterDay,
       rows, accountsMeta, groupsMeta, groupOf,
       // Monthly series behind the annual rows. Same flow fields plus `exactAge`,
       // `month` (0-11) and the running cash `buffer`. Suppressed when
@@ -1449,5 +1490,5 @@
     return { found: false, age: null, yearsAway: null };
   }
 
-  FIRE.engine = { project, snapshot, monthlySpend, spendSourceAt, stepAt, listIdAt, categoriesAt, spendBreakdown, grantVestAtYear, grantOrdinaryTaxFor, earliestFireAge, coastFireAge, baristaFireAge, monteCarlo, safeFireAge, MC_DEFAULT_VOL, loanSchedule, loanTrackOf, LOAN_TRACKS, computePayroll, holdings, switchScenario, WITHDRAW_PRIORITY };
+  FIRE.engine = { project, snapshot, monthlySpend, spendSourceAt, stepAt, listIdAt, categoriesAt, spendBreakdown, grantVestAtYear, grantOrdinaryTaxFor, earliestFireAge, coastFireAge, baristaFireAge, monteCarlo, safeFireAge, MC_DEFAULT_VOL, loanSchedule, loanTrackOf, LOAN_TRACKS, computePayroll, holdings, switchScenario, WITHDRAW_PRIORITY, DEFAULT_SETTLED_AFTER_DAY, settledAfterDayOf };
 })();

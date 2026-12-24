@@ -154,8 +154,11 @@
           return card("Time to retirement", togo <= 0 ? "0" : fmtAgeYM(togo), "retiring " + retLbl);
         })() +
         (function () {
-          const r0 = p.rows[0]; const inc = r0.salary + r0.extra;
-          const sr = inc > 0 ? ((inc - r0.spend) / inc) * 100 : 0;
+          // First projected (non-settled) month — the first annual row can be
+          // a settled stub with no flows late in December.
+          const m0 = p.monthly.find((m) => !m.settled) || {};
+          const inc = (m0.salary || 0) + (m0.extra || 0);
+          const sr = inc > 0 ? ((inc - (m0.spend || 0)) / inc) * 100 : 0;
           return card("Savings rate (now)", (sr > 0 ? sr.toFixed(0) : "0") + "%", "of current take-home income");
         })() +
         (function () {
@@ -567,6 +570,8 @@
               ctl("Keren Hishtalmut — employer pays", "assumptions.payroll.khEmployerPct", { min: 0, max: 10, step: 0.1, suffix: "%" })
             : ctl("Monthly net salary", "income.monthlyNetSalary", { min: 0, max: 80000, step: 100 })) +
           ctl("Salary growth / year", "income.salaryGrowthPct", { min: 0, max: 10, step: 0.1, suffix: "%" }) +
+          ctl("Month settled after day", "income.settledAfterDay", { min: 0, max: 31, step: 1, type: "int" }) +
+          '<p class="hint" style="margin-top:0">After this day of the month, your paycheck, benefits and pension/study-fund deposits count as <b>already in your balances</b>, so the projection stops expecting them again this month (and skips the rest of the month\'s flows and growth too). Set it to the day by which they have all landed. <b>31</b> = always expect this month\'s paycheck; <b>0</b> = never.</p>' +
           '<div style="margin-top:10px">' + toggle("Stop salary at retirement age", "income.stopSalaryAtFire") + "</div>" +
           '<div id="income-pay-out" class="callout"></div>' +
           '<p class="hint">In <b>gross</b> mode, net take-home, income tax, national insurance/health, and the <b>pension & Keren Hishtalmut deposits</b> are computed from gross via Israeli payroll rules (edit rates on Market & Assumptions). In <b>net</b> mode you enter take-home and set deposits per account. Estimate only — not payroll advice.</p>' +
@@ -769,8 +774,10 @@
       const ao = el.querySelector("#income-alloc-out");
       if (ao) {
         const p = FIRE.engine.project(st);
-        const r0 = p.rows[0];
-        const surplus = Math.max(0, (r0.salary + r0.extra) - r0.spend);
+        // Annualize the first projected (non-settled) month — the first
+        // annual row is a partial year (or a settled stub in late December).
+        const m0 = p.monthly.find((m) => !m.settled) || {};
+        const surplus = Math.max(0, ((m0.salary || 0) + (m0.extra || 0)) - (m0.spend || 0)) * 12;
         const nameById = {}; st.accounts.forEach((a) => (nameById[a.id] = a.name));
         let remaining = surplus, lines = [], pctSum = 0;
         (st.income.allocations || []).forEach((al) => {

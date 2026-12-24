@@ -3,6 +3,24 @@
 All notable changes are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.34.0
+
+- **This month's paycheck is no longer expected twice.** Balances are entered as of today, but the
+  projection replayed the current month in full — so on the 23rd, with December's paycheck and
+  benefit already in the bank (and the pension/study-fund deposits already in those accounts), the
+  forecast still added another salary, another deposit and another month of spending and growth.
+  Now, past a **configurable day of the month** — **Income → Month settled after day**, default
+  **10** (Israeli salary is due by the 9th), **31** = always expect the paycheck, **0** = never — the
+  current month counts as already settled: no salary, contributions, extra income, rent, mortgage,
+  spending, pension annuity or growth is projected for it, and the first projected flows are next
+  month's. A dated RSU vest still ahead that month still vests. On or before the configured day the
+  paycheck is still to come, so the month is projected as before. Existing plans pick up the
+  default automatically. The dashboard savings rate and the allocation preview now read the first
+  projected month instead of the (possibly settled, partial) first annual row.
+- Tests for the settled month, the configured-day boundary (including 0, 31 and a missing value),
+  and a future dated vest inside a settled month (`node --test tests/engine.test.js`); the test
+  fixtures pin their as-of date so they no longer depend on the day they run.
+
 ## 1.33.0
 
 Tax-model corrections.

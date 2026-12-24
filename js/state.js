@@ -182,6 +182,10 @@
         creditPoints: 2.25,
         monthlyNetSalary: 18000,
         salaryGrowthPct: 2,
+        // Day of the month after which this month's paycheck/deposits count
+        // as already landed (in the entered balances), so the projection
+        // doesn't expect them again. 31 = always expect them; 0 = never.
+        settledAfterDay: 10,
         stopSalaryAtFire: true,
         allocations: [],
         defaultAccountId: investDefault,
@@ -506,6 +510,9 @@
     if (s.income.taxableExtrasMonthly == null) s.income.taxableExtrasMonthly = 0;
     if (s.income.taxableImputationsMonthly == null) s.income.taxableImputationsMonthly = 0;
     if (s.income.creditPoints == null) s.income.creditPoints = 2.25;
+    // Settled-month cutoff (Income page): default 10, clamped to 0–31.
+    if (!isFinite(s.income.settledAfterDay)) s.income.settledAfterDay = d.income.settledAfterDay;
+    s.income.settledAfterDay = Math.max(0, Math.min(31, Math.round(s.income.settledAfterDay)));
     if (!Array.isArray(s.income.allocations)) s.income.allocations = [];
     // Backfill spending frequency (monthly by default) on older exports.
     (s.spending.categories || []).forEach((c) => { if (!c.freq) c.freq = "monthly"; });
