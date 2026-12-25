@@ -170,7 +170,7 @@
       const basisOwn = FIRE.state.costBasisOf(a);
       const basis = a.currency === "USD" ? basisOwn * usdIls : basisOwn;
       return {
-        id: a.id, name: a.name, kind: a.kind, currency: a.currency,
+        id: a.id, name: a.name, kind: a.kind, group: a.group || FIRE.state.kindGroup(a.kind), currency: a.currency,
         valueILS, liquid: a.liquid, includeInFire: a.includeInFire,
         accessAge: a.accessAge || 0,
         saleTax: saleTaxOf(a.kind, valueILS, basis, a.capGainsRate || 0),
@@ -184,7 +184,7 @@
     const gv = FIRE.state.grantsVested(state, grantOrdinaryTaxFor(state));
     gv.per.forEach((pg) => {
       if (pg.gross > 0) {
-        accounts.push({ id: "grant-" + pg.grant.id, name: pg.grant.name + " (vested)", kind: "rsu", currency: pg.grant.currency, valueILS: pg.gross, liquid: true, includeInFire: true, accessAge: 0, saleTax: pg.tax });
+        accounts.push({ id: "grant-" + pg.grant.id, name: pg.grant.name + " (vested)", kind: "rsu", group: "Equity", currency: pg.grant.currency, valueILS: pg.gross, liquid: true, includeInFire: true, accessAge: 0, saleTax: pg.tax });
       }
     });
 

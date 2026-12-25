@@ -543,6 +543,7 @@
         }
       }
     });
+    migratePredictionsToGroups(s);
     // Default allocation bucket must point at a real account.
     if (!s.income.defaultAccountId || !(s.accounts || []).some((a) => a.id === s.income.defaultAccountId)) {
       const bank = (s.accounts || []).find((a) => a.kind === "cash") || (s.accounts || [])[0];
@@ -638,40 +639,96 @@
     }
   }
 
-  /* ---- Predictions baseline (manual editing) ------------------------------
-   * The baseline is predictions.years: one row per calendar year with a
-   * per-account predicted balance and their total. It is normally frozen
-   * from the projection (app.js savePredictionBaseline), but each year's
+  /* ---- Predictions baseline & actuals, by account GROUP -------------------
+   * Predictions are tracked per account group (Bank, Brokerage, Study fund,
+   * Pension, Equity, or a custom group from the Accounts page), not per
+   * account: predictions.years is one baseline row per calendar year with a
+   * per-group predicted balance and their total, and predictions.actuals
+   * mirrors it for recorded balances. The baseline is normally frozen from
+   * the projection (app.js savePredictionBaseline), but each year's group
    * values can also be set manually. These helpers are pure state edits so
    * they can be unit-tested without the DOM.
    *-----------------------------------------------------------------------*/
+  const GROUP_ORDER = ["Bank", "Brokerage", "Study fund", "Pension", "Equity", "Other"];
+  // The group an account id belongs to: current accounts first (their group
+  // may have been renamed), then the baseline's saved account meta, then the
+  // kind default. Grants are Equity.
+  function groupOfAccountId(state, id) {
+    const cur = ((state && state.accounts) || []).find((a) => a.id === id);
+    if (cur) return cur.group || kindGroup(cur.kind);
+    if (String(id).indexOf("grant-") === 0) return "Equity";
+    const meta = (((state && state.predictions) || {}).accounts || []).find((a) => a.id === id);
+    if (meta) return meta.group || kindGroup(meta.kind);
+    return "Other";
+  }
+  // Sum a {accountId: value} map into a {group: value} map.
+  function aggregateToGroups(state, perAccount) {
+    const out = {};
+    Object.keys(perAccount || {}).forEach((id) => {
+      const v = Number(perAccount[id]);
+      if (!isFinite(v)) return;
+      const g = groupOfAccountId(state, id);
+      out[g] = (out[g] || 0) + v;
+    });
+    return out;
+  }
+  // One-time migration: older plans stored predictions per account
+  // (perAccount); sum them into perGroup and drop the per-account detail.
+  // Totals are preserved exactly.
+  function migratePredictionsToGroups(s) {
+    const pr = s && s.predictions;
+    if (!pr) return;
+    const convert = (rec) => {
+      if (!rec || typeof rec !== "object") return;
+      if (!rec.perGroup || typeof rec.perGroup !== "object") {
+        rec.perGroup = aggregateToGroups(s, rec.perAccount || {});
+      }
+      delete rec.perAccount;
+    };
+    (pr.years || []).forEach(convert);
+    Object.keys(pr.actuals || {}).forEach((y) => convert(pr.actuals[y]));
+  }
+  // Ordered group names to show: canonical groups that exist, then custom
+  // groups (from accounts or stored predictions), alphabetically.
+  function predictionGroups(state) {
+    const seen = {};
+    const add = (g) => { if (g) seen[g] = true; };
+    ((state && state.accounts) || []).forEach((a) => add(a.group || kindGroup(a.kind)));
+    if (((state && state.income && state.income.grants) || []).length) add("Equity");
+    const pr = (state && state.predictions) || {};
+    (pr.years || []).forEach((r) => Object.keys((r && r.perGroup) || {}).forEach(add));
+    Object.keys(pr.actuals || {}).forEach((y) => Object.keys((pr.actuals[y] || {}).perGroup || {}).forEach(add));
+    const canonical = GROUP_ORDER.filter((g) => seen[g]);
+    const custom = Object.keys(seen).filter((g) => GROUP_ORDER.indexOf(g) < 0).sort();
+    return canonical.concat(custom);
+  }
   function baselineRow(predictions, year, create) {
     if (!predictions || !isFinite(year)) return null;
     if (!Array.isArray(predictions.years)) predictions.years = [];
     let row = predictions.years.find((r) => r && r.year === year) || null;
     if (!row && create) {
-      row = { year: year, total: 0, perAccount: {}, manual: true };
+      row = { year: year, total: 0, perGroup: {}, manual: true };
       predictions.years.push(row);
       predictions.years.sort((a, b) => a.year - b.year);
     }
-    if (row && (!row.perAccount || typeof row.perAccount !== "object")) row.perAccount = {};
+    if (row && (!row.perGroup || typeof row.perGroup !== "object")) row.perGroup = {};
     return row;
   }
   function baselineTotal(row) {
-    if (!row || !row.perAccount) return 0;
-    return Object.keys(row.perAccount).reduce((s, k) => {
-      const v = Number(row.perAccount[k]);
+    if (!row || !row.perGroup) return 0;
+    return Object.keys(row.perGroup).reduce((s, k) => {
+      const v = Number(row.perGroup[k]);
       return s + (isFinite(v) ? v : 0);
     }, 0);
   }
-  // Set (or, with value == null, clear) one account's predicted balance for
-  // a year, creating the year row if needed. Total is always the sum of the
-  // per-account values, so the two can never disagree. Returns the row.
-  function setBaselineValue(predictions, year, accountId, value) {
+  // Set (or, with value == null, clear) one group's predicted balance for a
+  // year, creating the year row if needed. Total is always the sum of the
+  // per-group values, so the two can never disagree. Returns the row.
+  function setBaselineValue(predictions, year, group, value) {
     const row = baselineRow(predictions, year, true);
-    if (!row || !accountId) return row;
-    if (value == null || value === "" || !isFinite(Number(value))) delete row.perAccount[accountId];
-    else row.perAccount[accountId] = Number(value);
+    if (!row || !group) return row;
+    if (value == null || value === "" || !isFinite(Number(value))) delete row.perGroup[group];
+    else row.perGroup[group] = Number(value);
     row.total = baselineTotal(row);
     row.manual = true;
     return row;
@@ -715,5 +772,9 @@
     baselineTotal,
     setBaselineValue,
     removeBaselineYear,
+    kindGroup,
+    groupOfAccountId,
+    aggregateToGroups,
+    predictionGroups,
   };
 })();

@@ -3,6 +3,18 @@
 All notable changes are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.36.0
+
+- **Predictions are tracked by account group, not per account.** The Predictions detail table now
+  has one row per group — **Bank, Brokerage, Study fund, Pension, Equity** (or a custom group from
+  the Accounts page) — so e.g. both pension accounts show as one Pension total and the study fund
+  as one line. Predicted (baseline) and Actual are both set per group and year; saving a baseline
+  or recording actuals aggregates by group. Existing per-account baselines/actuals migrate
+  automatically by summing each account into its group, totals preserved exactly. The
+  include/exclude-pension chart toggle now excludes the pension group(s).
+- Tests for group ordering, custom groups, and per-account → per-group migration
+  (`tests/predictions.test.js`, 32 tests total).
+
 ## 1.35.0
 
 - **Predictions baseline can be set manually, per year and per account.** The **Predicted

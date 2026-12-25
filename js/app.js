@@ -577,7 +577,7 @@ function mountPage() {
         const y = inp && inp.value ? parseInt(inp.value, 10) : NaN;
         if (isNaN(y)) break;
         st.predictions.actuals = st.predictions.actuals || {};
-        if (!st.predictions.actuals[y]) st.predictions.actuals[y] = { total: 0, perAccount: {}, savedAt: new Date().toISOString() };
+        if (!st.predictions.actuals[y]) st.predictions.actuals[y] = { total: 0, perGroup: {}, savedAt: new Date().toISOString() };
         FIRE.ui.pages.predictions.selYear = y;
         state.update(() => {}); remountPage(); break;
       }
@@ -620,11 +620,11 @@ function mountPage() {
     p.rows.forEach((r) => {
       // Rows are calendar-year aligned — key the baseline by r.year directly.
       if (r.year >= nowYear && years.length < 30) {
-        years.push({ year: r.year, age: r.age, total: Math.round(r.total), perAccount: Object.assign({}, r.perAccount) });
+        years.push({ year: r.year, age: r.age, total: Math.round(r.total), perGroup: FIRE.state.aggregateToGroups(st, r.perAccount) });
       }
     });
     st.predictions.baselineSavedAt = new Date().toISOString();
-    st.predictions.accounts = p.accountsMeta.map((a) => ({ id: a.id, name: a.name, kind: a.kind }));
+    st.predictions.accounts = p.accountsMeta.map((a) => ({ id: a.id, name: a.name, kind: a.kind, group: a.group }));
     st.predictions.years = years;
     state.update(() => {});
     remountPage();
@@ -633,10 +633,10 @@ function mountPage() {
     const st = state.get();
     const snap = FIRE.engine.snapshot(st);
     const y = FIRE.state.refDate(st).getFullYear();
-    const perAccount = {};
-    snap.accounts.forEach((a) => (perAccount[a.id] = Math.round(a.valueILS)));
+    const perGroup = {};
+    snap.accounts.forEach((a) => { const g = a.group || FIRE.state.kindGroup(a.kind); perGroup[g] = (perGroup[g] || 0) + Math.round(a.valueILS); });
     st.predictions.actuals = st.predictions.actuals || {};
-    st.predictions.actuals[y] = { total: Math.round(snap.total), perAccount: perAccount, savedAt: new Date().toISOString() };
+    st.predictions.actuals[y] = { total: Math.round(snap.total), perGroup: perGroup, savedAt: new Date().toISOString() };
     state.update(() => {});
     remountPage();
   }
@@ -773,18 +773,11 @@ function mountPage() {
       }
       return;
     }
-    // Predictions: manually-entered baseline (predicted) balance (year × account).
+    // Predictions: manually-entered baseline (predicted) balance (year × group).
     if (el.dataset && el.dataset.predbasey) {
       const st = state.get();
       const y = parseInt(el.dataset.predbasey, 10);
       if (isNaN(y)) return;
-      // Keep the baseline's account meta able to name this account later,
-      // even if no baseline was ever frozen from a projection.
-      st.predictions.accounts = st.predictions.accounts || [];
-      if (!st.predictions.accounts.some((a) => a.id === el.dataset.predbaseacc)) {
-        const cur = FIRE.engine.snapshot(st).accounts.find((a) => a.id === el.dataset.predbaseacc);
-        if (cur) st.predictions.accounts.push({ id: cur.id, name: cur.name, kind: cur.kind });
-      }
       FIRE.state.setBaselineValue(st.predictions, y, el.dataset.predbaseacc, el.value === "" ? null : coerce(el, "float"));
       state.update(() => {});
       // In-place refresh so the input keeps focus while typing.
@@ -792,16 +785,16 @@ function mountPage() {
       updateHeader();
       return;
     }
-    // Predictions: manually-entered actual balance (year × account).
+    // Predictions: manually-entered actual balance (year × group).
     if (el.dataset && el.dataset.predy) {
       const st = state.get();
       const y = el.dataset.predy;
       st.predictions.actuals = st.predictions.actuals || {};
-      const act = st.predictions.actuals[y] || (st.predictions.actuals[y] = { total: 0, perAccount: {}, savedAt: new Date().toISOString() });
-      act.perAccount = act.perAccount || {};
-      if (el.value === "") delete act.perAccount[el.dataset.predacc];
-      else act.perAccount[el.dataset.predacc] = coerce(el, "float");
-      act.total = Object.keys(act.perAccount).reduce((s, k) => s + (act.perAccount[k] || 0), 0);
+      const act = st.predictions.actuals[y] || (st.predictions.actuals[y] = { total: 0, perGroup: {}, savedAt: new Date().toISOString() });
+      act.perGroup = act.perGroup || {};
+      if (el.value === "") delete act.perGroup[el.dataset.predacc];
+      else act.perGroup[el.dataset.predacc] = coerce(el, "float");
+      act.total = Object.keys(act.perGroup).reduce((s, k) => s + (act.perGroup[k] || 0), 0);
       act.savedAt = new Date().toISOString();
       state.update(() => {});
       // In-place refresh so the input keeps focus while typing.

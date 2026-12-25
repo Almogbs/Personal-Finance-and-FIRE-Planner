@@ -1410,19 +1410,9 @@
       Object.keys(pr.actuals || {}).forEach((y) => (set[y] = true));
       return Object.keys(set).map(Number).sort((a, b) => a - b);
     },
-    // Accounts to show in the detail table: the baseline's meta if saved,
-    // otherwise the current plan's accounts (incl. computed grants).
-    accountList(st, pr) {
-      // Baseline meta first (it may name accounts since renamed/removed),
-      // then any current accounts the baseline doesn't know yet, so their
-      // predicted values can still be set manually.
-      const out = (pr.accounts || []).slice();
-      const seen = {};
-      out.forEach((a) => (seen[a.id] = true));
-      FIRE.engine.snapshot(st).accounts.forEach((a) => {
-        if (!seen[a.id]) out.push({ id: a.id, name: a.name, kind: a.kind });
-      });
-      return out;
+    // Groups to show in the detail table (one row per account group).
+    groupList(st, pr) {
+      return FIRE.state.predictionGroups(st).map((g) => ({ id: g, name: g }));
     },
     mount(el) {
       const st = S();
@@ -1431,9 +1421,9 @@
       const hasBaseline = pr.years && pr.years.length;
       const explain =
         '<div class="panel"><h3>How this works</h3><ol style="margin:6px 0 0;padding-left:20px">' +
-        "<li><b>Save a baseline</b> — freezes a copy of today's projection, one box per <b>calendar year</b>. This is the prediction you'll be measured against (it doesn't change when you tweak the plan — until you update it). You can also <b>set each year's baseline manually</b>: select a year and type the predicted balance per account in the table below (or add a baseline year first).</li>" +
-        "<li><b>Record actuals</b> — for any calendar year (including past years): one click records this year's real balances, or add a year and type the balances yourself.</li>" +
-        "<li><b>Compare</b> — each box shows predicted vs actual; select one for the per-account breakdown.</li>" +
+        "<li><b>Save a baseline</b> — freezes a copy of today's projection, one box per <b>calendar year</b>. This is the prediction you'll be measured against (it doesn't change when you tweak the plan — until you update it). You can also <b>set each year's baseline manually</b>: select a year and type the predicted balance per group (Pension, Study fund, …) in the table below (or add a baseline year first).</li>" +
+        "<li><b>Record actuals</b> — for any calendar year (including past years): one click records this year's real balances by group, or add a year and type the group balances yourself.</li>" +
+        "<li><b>Compare</b> — each box shows predicted vs actual; select one for the per-group breakdown.</li>" +
         "</ol></div>";
       el.innerHTML =
         "<h1>Predictions</h1>" +
@@ -1447,7 +1437,7 @@
           '<button class="btn small ghost" data-action="add-baseline-year">📌 Add baseline year</button>' +
         "</div>" +
         '<div id="pred-grid" class="pred-grid"></div>' +
-        '<div class="panel"><h3>Selected year — per-account prediction vs actual</h3><div id="pred-detail"></div></div>' +
+        '<div class="panel"><h3>Selected year — per-group prediction vs actual</h3><div id="pred-detail"></div></div>' +
         '<div class="panel"><h3>Predicted vs actual net worth</h3>' +
           '<div class="toolbar" style="margin-bottom:6px"><label class="switch"><input type="checkbox" data-predpension="1"' + (this.showPension ? " checked" : "") + "> Include pension</label></div>" +
           '<canvas id="pred-chart" height="260"></canvas></div>';
@@ -1497,7 +1487,7 @@
         }).join("") || '<p class="hint">No years yet — save a baseline and/or add a year manually above.</p>';
       }
     },
-    // Detail table for selected year (Actual column is editable).
+    // Detail table for selected year, one row per group (both columns editable).
     renderDetail(el) {
       const st = S();
       const pr = st.predictions;
@@ -1510,15 +1500,15 @@
         this.selYear = y;
         const row = baseByYear[y] || null;
         const act = (pr.actuals || {})[y];
-        const accs = this.accountList(st, pr);
+        const accs = this.groupList(st, pr);
         let rows = accs.map((a) => {
-          const pv = row && row.perAccount && row.perAccount[a.id] != null ? row.perAccount[a.id] : null;
-          const av = act && act.perAccount ? act.perAccount[a.id] : null;
+          const pv = row && row.perGroup && row.perGroup[a.id] != null ? row.perGroup[a.id] : null;
+          const av = act && act.perGroup ? act.perGroup[a.id] : null;
           const d = (av != null && pv) ? (av - pv) / pv * 100 : null;
           return "<tr><td>" + escapeHtml(a.name) + "</td>" +
             '<td><input class="num" type="number" step="100" data-predbasey="' + y + '" data-predbaseacc="' + a.id + '" value="' + (pv != null ? pv : "") + '" placeholder="—" title="Predicted (baseline) — editable"></td>' +
             '<td><input class="num" type="number" step="100" data-predy="' + y + '" data-predacc="' + a.id + '" value="' + (av != null ? av : "") + '" placeholder="—"></td>' +
-            '<td class="td-pdelta" data-acc="' + a.id + '" style="color:' + (d == null ? "inherit" : d >= 0 ? "var(--ok)" : "var(--bad)") + '">' + (d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(1) + "%") + "</td></tr>";
+            '<td class="td-pdelta" data-acc="' + escapeHtml(a.id) + '" style="color:' + (d == null ? "inherit" : d >= 0 ? "var(--ok)" : "var(--bad)") + '">' + (d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(1) + "%") + "</td></tr>";
         }).join("");
         const gd = (act && row && row.total) ? (act.total - row.total) / row.total * 100 : null;
         det.innerHTML = "<p>Year <b>" + y + "</b>" +
@@ -1526,7 +1516,7 @@
             ? (row.manual ? ' — <span class="hint">baseline set manually</span>' : "") + ' <button class="btn danger small" data-action="del-baseline" data-year="' + y + '">✕ Remove baseline</button>'
             : ' — <span class="hint">no baseline for this year yet — type predicted balances below to set one manually</span>') +
           (act ? " — actuals last edited " + (act.savedAt ? act.savedAt.slice(0, 10) : "?") + ' <button class="btn danger small" data-action="del-actual" data-year="' + y + '">✕ Remove actuals</button>' : " — type actual balances below (or use the record button for the current year)") + ".</p>" +
-          '<div class="table-wrap"><table class="grid"><thead><tr><th>Account</th><th>Predicted (baseline)</th><th>Actual</th><th>Δ</th></tr></thead><tbody>' + rows +
+          '<div class="table-wrap"><table class="grid"><thead><tr><th>Group</th><th>Predicted (baseline)</th><th>Actual</th><th>Δ</th></tr></thead><tbody>' + rows +
           '<tr class="fire-row"><td><b>Total</b></td><td id="pred-tot-p">' + (row ? money(row.total) : "—") + '</td><td id="pred-tot-a">' + (act ? money(act.total) : "—") + '</td><td id="pred-tot-d" style="color:' + (gd == null ? "inherit" : gd >= 0 ? "var(--ok)" : "var(--bad)") + '"><b>' + (gd == null ? "—" : (gd >= 0 ? "+" : "") + gd.toFixed(1) + "%") + "</b></td></tr></tbody></table></div>";
       }
     },
@@ -1540,12 +1530,12 @@
       const y = this.selYear;
       const row = this.baseByYear(pr)[y] || null;
       const act = (pr.actuals || {})[y];
-      const accs = this.accountList(st, pr);
+      const accs = this.groupList(st, pr);
       accs.forEach((a) => {
-        const cell = det.querySelector('.td-pdelta[data-acc="' + a.id + '"]');
+        const cell = det.querySelector('.td-pdelta[data-acc="' + escapeHtml(a.id) + '"]');
         if (!cell) return;
-        const pv = row && row.perAccount && row.perAccount[a.id] != null ? row.perAccount[a.id] : null;
-        const av = act && act.perAccount ? act.perAccount[a.id] : null;
+        const pv = row && row.perGroup && row.perGroup[a.id] != null ? row.perGroup[a.id] : null;
+        const av = act && act.perGroup ? act.perGroup[a.id] : null;
         const d = (av != null && pv) ? (av - pv) / pv * 100 : null;
         cell.textContent = d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(1) + "%";
         cell.style.color = d == null ? "inherit" : d >= 0 ? "var(--ok)" : "var(--bad)";
@@ -1563,14 +1553,13 @@
     },
     // Chart: predicted line + actual points, across all years. Pension can be
     // excluded (display-only); denser y-gridlines to read values off the axis.
-    pensionIds(st, pr) {
-      const ids = {};
-      const kindOf = {};
-      st.accounts.forEach((a) => (kindOf[a.id] = a.kind));
-      const accs = (pr.accounts && pr.accounts.length) ? pr.accounts : [];
-      accs.forEach((a) => { if (a.kind === "pension" || kindOf[a.id] === "pension") ids[a.id] = true; });
-      st.accounts.forEach((a) => { if (a.kind === "pension") ids[a.id] = true; });
-      return ids;
+    // Groups that hold pension accounts (for the excl.-pension chart line).
+    pensionGroups(st, pr) {
+      const groups = {};
+      (st.accounts || []).forEach((a) => { if (a.kind === "pension") groups[a.group || "Pension"] = true; });
+      ((pr && pr.accounts) || []).forEach((a) => { if (a.kind === "pension") groups[a.group || "Pension"] = true; });
+      if (!Object.keys(groups).length) groups.Pension = true;
+      return groups;
     },
     renderChart(el) {
       const st = S();
@@ -1579,20 +1568,20 @@
       const baseByYear = this.baseByYear(pr);
       const cv = el.querySelector("#pred-chart");
       if (cv && years.length) {
-        const penIds = this.showPension ? null : this.pensionIds(st, pr);
+        const penGroups = this.showPension ? null : this.pensionGroups(st, pr);
         const val = (rec) => {
           if (!rec) return null;
-          if (!penIds) return rec.total;
+          if (!penGroups) return rec.total;
           let pen = 0;
-          Object.keys(rec.perAccount || {}).forEach((id) => { if (penIds[id]) pen += rec.perAccount[id] || 0; });
+          Object.keys(rec.perGroup || {}).forEach((g) => { if (penGroups[g]) pen += rec.perGroup[g] || 0; });
           return rec.total - pen;
         };
         C.line(cv, {
           labels: years,
           yTicks: 10,
           series: [
-            { name: "Predicted" + (penIds ? " (excl. pension)" : ""), data: years.map((y) => val(baseByYear[y])), color: "#2f7ed8" },
-            { name: "Actual" + (penIds ? " (excl. pension)" : ""), data: years.map((y) => val((pr.actuals || {})[y])), color: "#59a14f" },
+            { name: "Predicted" + (penGroups ? " (excl. pension)" : ""), data: years.map((y) => val(baseByYear[y])), color: "#2f7ed8" },
+            { name: "Actual" + (penGroups ? " (excl. pension)" : ""), data: years.map((y) => val((pr.actuals || {})[y])), color: "#59a14f" },
           ],
         });
       }
