@@ -1413,8 +1413,16 @@
     // Accounts to show in the detail table: the baseline's meta if saved,
     // otherwise the current plan's accounts (incl. computed grants).
     accountList(st, pr) {
-      if (pr.accounts && pr.accounts.length) return pr.accounts;
-      return FIRE.engine.snapshot(st).accounts.map((a) => ({ id: a.id, name: a.name }));
+      // Baseline meta first (it may name accounts since renamed/removed),
+      // then any current accounts the baseline doesn't know yet, so their
+      // predicted values can still be set manually.
+      const out = (pr.accounts || []).slice();
+      const seen = {};
+      out.forEach((a) => (seen[a.id] = true));
+      FIRE.engine.snapshot(st).accounts.forEach((a) => {
+        if (!seen[a.id]) out.push({ id: a.id, name: a.name, kind: a.kind });
+      });
+      return out;
     },
     mount(el) {
       const st = S();
@@ -1423,7 +1431,7 @@
       const hasBaseline = pr.years && pr.years.length;
       const explain =
         '<div class="panel"><h3>How this works</h3><ol style="margin:6px 0 0;padding-left:20px">' +
-        "<li><b>Save a baseline</b> — freezes a copy of today's projection, one box per <b>calendar year</b>. This is the prediction you'll be measured against (it doesn't change when you tweak the plan — until you update it).</li>" +
+        "<li><b>Save a baseline</b> — freezes a copy of today's projection, one box per <b>calendar year</b>. This is the prediction you'll be measured against (it doesn't change when you tweak the plan — until you update it). You can also <b>set each year's baseline manually</b>: select a year and type the predicted balance per account in the table below (or add a baseline year first).</li>" +
         "<li><b>Record actuals</b> — for any calendar year (including past years): one click records this year's real balances, or add a year and type the balances yourself.</li>" +
         "<li><b>Compare</b> — each box shows predicted vs actual; select one for the per-account breakdown.</li>" +
         "</ol></div>";
@@ -1436,6 +1444,7 @@
           '<button class="btn small" data-action="record-actual">✅ Record ' + nowYear + " actuals from current balances</button>" +
           '<input type="number" id="pred-add-year" min="1990" max="2200" step="1" value="' + (nowYear - 1) + '" style="width:90px">' +
           '<button class="btn small ghost" data-action="add-actual-year">➕ Add year to fill manually</button>' +
+          '<button class="btn small ghost" data-action="add-baseline-year">📌 Add baseline year</button>' +
         "</div>" +
         '<div id="pred-grid" class="pred-grid"></div>' +
         '<div class="panel"><h3>Selected year — per-account prediction vs actual</h3><div id="pred-detail"></div></div>' +
@@ -1503,16 +1512,19 @@
         const act = (pr.actuals || {})[y];
         const accs = this.accountList(st, pr);
         let rows = accs.map((a) => {
-          const pv = row ? (row.perAccount[a.id] || 0) : null;
+          const pv = row && row.perAccount && row.perAccount[a.id] != null ? row.perAccount[a.id] : null;
           const av = act && act.perAccount ? act.perAccount[a.id] : null;
           const d = (av != null && pv) ? (av - pv) / pv * 100 : null;
-          return "<tr><td>" + escapeHtml(a.name) + "</td><td>" + (pv != null ? money(pv) : "—") + "</td>" +
+          return "<tr><td>" + escapeHtml(a.name) + "</td>" +
+            '<td><input class="num" type="number" step="100" data-predbasey="' + y + '" data-predbaseacc="' + a.id + '" value="' + (pv != null ? pv : "") + '" placeholder="—" title="Predicted (baseline) — editable"></td>' +
             '<td><input class="num" type="number" step="100" data-predy="' + y + '" data-predacc="' + a.id + '" value="' + (av != null ? av : "") + '" placeholder="—"></td>' +
             '<td class="td-pdelta" data-acc="' + a.id + '" style="color:' + (d == null ? "inherit" : d >= 0 ? "var(--ok)" : "var(--bad)") + '">' + (d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(1) + "%") + "</td></tr>";
         }).join("");
         const gd = (act && row && row.total) ? (act.total - row.total) / row.total * 100 : null;
         det.innerHTML = "<p>Year <b>" + y + "</b>" +
-          (row ? "" : ' — <span class="hint">not in the saved baseline (no prediction; actuals only)</span>') +
+          (row
+            ? (row.manual ? ' — <span class="hint">baseline set manually</span>' : "") + ' <button class="btn danger small" data-action="del-baseline" data-year="' + y + '">✕ Remove baseline</button>'
+            : ' — <span class="hint">no baseline for this year yet — type predicted balances below to set one manually</span>') +
           (act ? " — actuals last edited " + (act.savedAt ? act.savedAt.slice(0, 10) : "?") + ' <button class="btn danger small" data-action="del-actual" data-year="' + y + '">✕ Remove actuals</button>' : " — type actual balances below (or use the record button for the current year)") + ".</p>" +
           '<div class="table-wrap"><table class="grid"><thead><tr><th>Account</th><th>Predicted (baseline)</th><th>Actual</th><th>Δ</th></tr></thead><tbody>' + rows +
           '<tr class="fire-row"><td><b>Total</b></td><td id="pred-tot-p">' + (row ? money(row.total) : "—") + '</td><td id="pred-tot-a">' + (act ? money(act.total) : "—") + '</td><td id="pred-tot-d" style="color:' + (gd == null ? "inherit" : gd >= 0 ? "var(--ok)" : "var(--bad)") + '"><b>' + (gd == null ? "—" : (gd >= 0 ? "+" : "") + gd.toFixed(1) + "%") + "</b></td></tr></tbody></table></div>";
@@ -1532,12 +1544,14 @@
       accs.forEach((a) => {
         const cell = det.querySelector('.td-pdelta[data-acc="' + a.id + '"]');
         if (!cell) return;
-        const pv = row ? (row.perAccount[a.id] || 0) : null;
+        const pv = row && row.perAccount && row.perAccount[a.id] != null ? row.perAccount[a.id] : null;
         const av = act && act.perAccount ? act.perAccount[a.id] : null;
         const d = (av != null && pv) ? (av - pv) / pv * 100 : null;
         cell.textContent = d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(1) + "%";
         cell.style.color = d == null ? "inherit" : d >= 0 ? "var(--ok)" : "var(--bad)";
       });
+      const totP = det.querySelector("#pred-tot-p");
+      if (totP) totP.textContent = row ? money(row.total) : "—";
       const totA = det.querySelector("#pred-tot-a");
       if (totA) totA.textContent = act ? money(act.total) : "—";
       const totD = det.querySelector("#pred-tot-d");

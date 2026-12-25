@@ -416,6 +416,9 @@
     if (!Array.isArray(s.tracker.months)) s.tracker.months = [];
     if (!Array.isArray(s.tracker.years)) s.tracker.years = [];
     if (!s.predictions) s.predictions = { baselineSavedAt: null, accounts: [], years: [], actuals: {} };
+    if (!Array.isArray(s.predictions.accounts)) s.predictions.accounts = [];
+    if (!Array.isArray(s.predictions.years)) s.predictions.years = [];
+    if (!s.predictions.actuals || typeof s.predictions.actuals !== "object") s.predictions.actuals = {};
     if (s.profile) {
       if (s.profile.birthDate == null) s.profile.birthDate = "";
       if (s.profile.dateOverride == null) s.profile.dateOverride = "";
@@ -635,6 +638,51 @@
     }
   }
 
+  /* ---- Predictions baseline (manual editing) ------------------------------
+   * The baseline is predictions.years: one row per calendar year with a
+   * per-account predicted balance and their total. It is normally frozen
+   * from the projection (app.js savePredictionBaseline), but each year's
+   * values can also be set manually. These helpers are pure state edits so
+   * they can be unit-tested without the DOM.
+   *-----------------------------------------------------------------------*/
+  function baselineRow(predictions, year, create) {
+    if (!predictions || !isFinite(year)) return null;
+    if (!Array.isArray(predictions.years)) predictions.years = [];
+    let row = predictions.years.find((r) => r && r.year === year) || null;
+    if (!row && create) {
+      row = { year: year, total: 0, perAccount: {}, manual: true };
+      predictions.years.push(row);
+      predictions.years.sort((a, b) => a.year - b.year);
+    }
+    if (row && (!row.perAccount || typeof row.perAccount !== "object")) row.perAccount = {};
+    return row;
+  }
+  function baselineTotal(row) {
+    if (!row || !row.perAccount) return 0;
+    return Object.keys(row.perAccount).reduce((s, k) => {
+      const v = Number(row.perAccount[k]);
+      return s + (isFinite(v) ? v : 0);
+    }, 0);
+  }
+  // Set (or, with value == null, clear) one account's predicted balance for
+  // a year, creating the year row if needed. Total is always the sum of the
+  // per-account values, so the two can never disagree. Returns the row.
+  function setBaselineValue(predictions, year, accountId, value) {
+    const row = baselineRow(predictions, year, true);
+    if (!row || !accountId) return row;
+    if (value == null || value === "" || !isFinite(Number(value))) delete row.perAccount[accountId];
+    else row.perAccount[accountId] = Number(value);
+    row.total = baselineTotal(row);
+    row.manual = true;
+    return row;
+  }
+  function removeBaselineYear(predictions, year) {
+    if (!predictions || !Array.isArray(predictions.years)) return false;
+    const before = predictions.years.length;
+    predictions.years = predictions.years.filter((r) => !r || r.year !== year);
+    return predictions.years.length !== before;
+  }
+
   /* ---- Public API --------------------------------------------------------- */
   FIRE.state = {
     SCHEMA_VERSION,
@@ -663,5 +711,9 @@
     ageFromDob,
     exactAgeAt,
     refDate,
+    baselineRow,
+    baselineTotal,
+    setBaselineValue,
+    removeBaselineYear,
   };
 })();

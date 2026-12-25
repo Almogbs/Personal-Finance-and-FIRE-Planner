@@ -237,7 +237,12 @@ and **spending**, with a note listing lifetime withdrawals by **source group** a
 ## 🎯 Predictions
 Everything is keyed by **calendar year**. Three-step flow (explained on-page):
 1. **Save a baseline** — freezes a copy of today's projection, one box per calendar year. That's the
-   prediction you're measured against; it only changes when you explicitly click **Update baseline**.
+   prediction you're measured against; it only changes when you explicitly click **Update baseline**
+   (which overwrites the whole baseline). You can also **set each year's baseline manually**: select
+   a year and type the predicted balance per account in the detail table's **Predicted (baseline)**
+   column — totals, deltas and the chart update as you type, and manually edited years are marked.
+   **📌 Add baseline year** creates an empty baseline year to fill in; **✕ Remove baseline** deletes
+   a year's baseline.
 2. **Record actuals** — for the current year, one click snapshots your real balances. For **any other
    year (including past years)**, type the year and click **➕ Add year to fill manually**, then enter
    each account's actual balance in the detail table (totals and deltas update as you type).

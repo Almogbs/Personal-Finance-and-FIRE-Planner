@@ -586,6 +586,20 @@ function mountPage() {
         if (st.predictions && st.predictions.actuals) { delete st.predictions.actuals[y]; state.update(() => {}); remountPage(); }
         break;
       }
+      case "add-baseline-year": {
+        const inp = document.getElementById("pred-add-year");
+        const y = inp && inp.value ? parseInt(inp.value, 10) : NaN;
+        if (isNaN(y)) break;
+        FIRE.state.baselineRow(st.predictions, y, true);
+        FIRE.ui.pages.predictions.selYear = y;
+        state.update(() => {}); remountPage();
+        break;
+      }
+      case "del-baseline": {
+        const y = parseInt(el.dataset.year, 10);
+        if (!isNaN(y) && FIRE.state.removeBaselineYear(st.predictions, y)) { state.update(() => {}); remountPage(); }
+        break;
+      }
       case "pred-year": FIRE.ui.pages.predictions.selYear = parseInt(el.dataset.year, 10); FIRE.ui.pages.predictions.update(pageEl); break;
       case "fetch-fx": fetchFx(); break;
       case "fetch-date": fetchDate(); break;
@@ -757,6 +771,25 @@ function mountPage() {
         if (FIRE.ui.pages.income.refreshVestDerived) FIRE.ui.pages.income.refreshVestDerived(pageEl, g.id);
         updatePage();
       }
+      return;
+    }
+    // Predictions: manually-entered baseline (predicted) balance (year × account).
+    if (el.dataset && el.dataset.predbasey) {
+      const st = state.get();
+      const y = parseInt(el.dataset.predbasey, 10);
+      if (isNaN(y)) return;
+      // Keep the baseline's account meta able to name this account later,
+      // even if no baseline was ever frozen from a projection.
+      st.predictions.accounts = st.predictions.accounts || [];
+      if (!st.predictions.accounts.some((a) => a.id === el.dataset.predbaseacc)) {
+        const cur = FIRE.engine.snapshot(st).accounts.find((a) => a.id === el.dataset.predbaseacc);
+        if (cur) st.predictions.accounts.push({ id: cur.id, name: cur.name, kind: cur.kind });
+      }
+      FIRE.state.setBaselineValue(st.predictions, y, el.dataset.predbaseacc, el.value === "" ? null : coerce(el, "float"));
+      state.update(() => {});
+      // In-place refresh so the input keeps focus while typing.
+      FIRE.ui.pages.predictions.refreshLight(pageEl);
+      updateHeader();
       return;
     }
     // Predictions: manually-entered actual balance (year × account).

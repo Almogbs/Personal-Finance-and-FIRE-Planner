@@ -3,6 +3,19 @@
 All notable changes are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 1.35.0
+
+- **Predictions baseline can be set manually, per year and per account.** The **Predicted
+  (baseline)** column in the Predictions detail table is now editable, exactly like Actual: select a
+  year and type each account's predicted balance; the year total, grid box, deltas and chart update
+  as you type, and the total is always the sum of the per-account values. Editing a year with no
+  baseline creates one, **📌 Add baseline year** creates an empty baseline year to fill in, and
+  **✕ Remove baseline** deletes a year's baseline. Manually edited years are marked as such.
+  **Save/Update baseline** still overwrites the whole baseline from today's projection. No state
+  shape change — existing saved/cloud plans keep working.
+- Tests for manual baseline editing (create/edit/clear, sorting, invalid values, migration of old
+  plans, export/import round-trip) in `tests/predictions.test.js`.
+
 ## 1.34.0
 
 - **This month's paycheck is no longer expected twice.** Balances are entered as of today, but the
